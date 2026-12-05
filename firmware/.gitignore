@@ -1,0 +1,3 @@
+freeink-sdk/
+.pio/
+src/secrets.h

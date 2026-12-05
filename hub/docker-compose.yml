@@ -1,0 +1,14 @@
+# Runs on any Docker host on your LAN (e.g. QNAP Container Station).
+services:
+  eink-hub:
+    build: .
+    container_name: eink-hub
+    restart: unless-stopped
+    ports:
+      - "8077:8077"
+    volumes:
+      - ./config:/config:ro
+    env_file:
+      - ./config/secrets.env   # SENSORPUSH_EMAIL, SENSORPUSH_PASSWORD, HA_TOKEN, ...
+    environment:
+      - TZ=America/Denver      # change to your zone

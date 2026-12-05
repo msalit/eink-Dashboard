@@ -1,0 +1,28 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: hub}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get install -y fonts-dejavu-core
+      - run: pip install -r requirements.txt pytest pytest-aiohttp
+      - run: python -m pytest -q
+  firmware:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: firmware}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install platformio
+      - run: ./fetch_sdk.sh
+      - run: cp src/secrets.example.h src/secrets.h
+      - run: pio run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: firmware/.pio/build/xteink/*.bin
