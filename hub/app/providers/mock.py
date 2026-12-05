@@ -24,8 +24,13 @@ def mock_sensors(seed: int | None = None) -> list[SensorReading]:
                           temperature_f=round(t + rnd.uniform(-1.5, 1.5) + math.sin(i), 1),
                           humidity=round(h + rnd.uniform(-3, 3), 1),
                           observed=now - timedelta(minutes=rnd.randint(0, 4)), battery_v=3.0)
+        span_t, span_h = (1.5 if name in ("Freezer", "Fridge", "Wine Cellar") else rnd.uniform(3, 12)), rnd.uniform(4, 15)
+        r.temp_24h = (r.temperature_f - span_t * rnd.uniform(0.2, 0.8), r.temperature_f + span_t * rnd.uniform(0.1, 0.6))
+        r.hum_24h = (r.humidity - span_h * rnd.uniform(0.2, 0.8), r.humidity + span_h * rnd.uniform(0.1, 0.6))
+        r.history_hours = 24.0
         if name == "Freezer":
             r.temp_scale, r.temp_alert = (-20, 40), (None, 10)
+            r.temp_24h = (r.temperature_f - 2, 14.0)  # a defrost spike above the limit overnight
         elif name == "Fridge":
             r.temp_scale, r.temp_alert = (25, 50), (33, 41)
         elif name == "Instrument Room":
@@ -34,6 +39,7 @@ def mock_sensors(seed: int | None = None) -> list[SensorReading]:
             r.temp_alert = (None, 78)  # deliberately out of range in the preview
         elif name == "Crawlspace":
             r.observed = now - timedelta(hours=3)  # deliberately stale in the preview
+            r.history_hours = 9.0  # and with partial history
         out.append(r)
     return out
 

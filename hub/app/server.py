@@ -23,6 +23,7 @@ import aiohttp
 from aiohttp import web
 
 from .config import load_config
+from .history import HistoryStore
 from .models import Snapshot
 from .providers.home import HomeProvider
 from .providers.homebridge import sensors_from_accessories
@@ -43,6 +44,7 @@ class Hub:
         self.tasks: list[asyncio.Task] = []
         self.toast = ("", 0.0)
         self.mock_seed = int(time.time() // 600)
+        self.history = HistoryStore(cfg["sensorpush"].get("history_file", ""))
 
     @property
     def pages(self) -> list[str]:
@@ -53,14 +55,35 @@ class Hub:
         self.home = HomeProvider(self.cfg, self.session)
         if (self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source", "api") == "api"
                 and not self.cfg["mock"]):
-            self.sp = SensorPushProvider(self.cfg["sensorpush"], self.session)
+            self.sp = SensorPushProvider(self.cfg["sensorpush"], self.session, self.history)
             self.tasks.append(asyncio.create_task(self.sp.run()))
         if not self.cfg["mock"]:
+            self.history.load()
             self.tasks.append(asyncio.create_task(self.home.run()))
+            self.tasks.append(asyncio.create_task(self._history_loop()))
+
+    def _homebridge_sensors(self):
+        return sensors_from_accessories(self.home.hbc.services, self.cfg["sensorpush"])
+
+    def record_live_history(self) -> None:
+        """Homebridge source has no timestamps: sample it into the history ourselves."""
+        if not self.sp and self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source") == "homebridge":
+            for r in self._homebridge_sensors():
+                self.history.add_live(r.id, r.temperature_f, r.humidity)
+
+    async def _history_loop(self) -> None:
+        n = 0
+        while True:
+            await asyncio.sleep(60)
+            self.record_live_history()
+            n += 1
+            if n % 10 == 0:
+                self.history.save()
 
     async def stop(self, app: web.Application) -> None:
         for t in self.tasks:
             t.cancel()
+        self.history.save()
         if self.session:
             await self.session.close()
 
@@ -72,7 +95,10 @@ class Hub:
             snap.sensors = self.sp.readings
             snap.status.append(self.sp.status)
         elif self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source") == "homebridge":
-            snap.sensors = sensors_from_accessories(self.home.hbc.services, self.cfg["sensorpush"])
+            snap.sensors = self._homebridge_sensors()
+        now = time.time()
+        for r in snap.sensors:
+            r.temp_24h, r.hum_24h, r.history_hours = self.history.summary(r.id, now)
         if self.home._hb_needed():
             snap.status.append(self.home.hb_status)
         if self.home.ha.get("url"):

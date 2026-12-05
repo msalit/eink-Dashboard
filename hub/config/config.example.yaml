@@ -17,7 +17,9 @@ sensorpush:
   # homebridge: reuse what your Homebridge SensorPush plugin already exposes (no second
   #             SensorPush login; no alert limits or timestamps — set limits below instead)
   source: api
-  homebridge_filter: ""        # source: homebridge -> only accessories whose maker/model contains this
+  homebridge_filter: ""
+  history_file: /data/history.json   # keeps the 24 h range bars across hub restarts
+  backfill_limit: 1500         # samples/sensor fetched at startup for the 24 h bars (source: api)        # source: homebridge -> only accessories whose maker/model contains this
   email: ${SENSORPUSH_EMAIL}
   password: ${SENSORPUSH_PASSWORD}
   poll_seconds: 120            # SensorPush asks for >= 60

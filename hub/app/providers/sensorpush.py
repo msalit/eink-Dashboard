@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import aiohttp
@@ -39,6 +39,11 @@ def parse_time(s: Optional[str]) -> Optional[datetime]:
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def fmt_time(dt: datetime) -> str:
+    """UTC timestamp in the style the API returns ("2026-12-05T10:00:00.000Z")."""
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 def _pair(v) -> Optional[tuple[float, float]]:
@@ -66,7 +71,9 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
     sample_map = (samples or {}).get("sensors") or {}
 
     def make(sid: str, meta: dict, override: dict) -> SensorReading:
-        s = (sample_map.get(sid) or [{}])[0]
+        pts = sample_map.get(sid) or [{}]
+        # newest sample, whatever order the API returns them in
+        s = max(pts, key=lambda p: parse_time(p.get("observed")) or datetime.min.replace(tzinfo=timezone.utc))
         r = SensorReading(
             id=sid,
             name=override.get("label") or meta.get("name") or sid,
@@ -114,9 +121,13 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
 class SensorPushProvider:
     name = "SensorPush"
 
-    def __init__(self, cfg: dict, session: aiohttp.ClientSession):
+    def __init__(self, cfg: dict, session: aiohttp.ClientSession, history=None):
         self.cfg = cfg
         self.session = session
+        self.history = history  # HistoryStore or None
+        self.latest: dict[str, dict] = {}  # sensor id -> newest sample seen
+        self.backfilled = False
+        self.history_note = ""
         self.token: Optional[str] = None
         self.token_at = 0.0
         self.auth_style = "raw"  # raw token in Authorization; falls back to "Bearer <t>"
@@ -160,17 +171,61 @@ class SensorPushProvider:
                     if not self.meta or time.time() - self.meta_at > SENSOR_META_TTL:
                         self.meta = await self._post("/devices/sensors", {})
                         self.meta_at = time.time()
-                    samples = await self._post("/samples", {"limit": 1})
+                    samples = await self._fetch_samples()
                     break
                 except PermissionError:
                     if attempt:
                         raise
-            self.readings = build_readings(self.cfg, self.meta, samples)
-            self.status = ProviderStatus(self.name, True, f"{len(self.readings)} sensors",
+            self._ingest(samples)
+            self.readings = build_readings(self.cfg, self.meta,
+                                           {"sensors": {k: [v] for k, v in self.latest.items()}})
+            self.status = ProviderStatus(self.name, True, f"{len(self.readings)} sensors{self.history_note}",
                                          datetime.now(timezone.utc))
         except Exception as e:  # keep last good data, surface the error on screen
             log.warning("SensorPush refresh failed: %s", e)
             self.status = ProviderStatus(self.name, False, str(e)[:80], self.status.updated)
+
+    async def _fetch_samples(self) -> dict:
+        """24 h backfill on the first poll, then only samples since the newest one seen.
+
+        Falls back to {limit: 1} (current values only) if the time-window query is
+        rejected, so the gauges keep working even if the range bars can't.
+        """
+        if self.history is None:
+            return await self._post("/samples", {"limit": 1})
+        now = datetime.now(timezone.utc)
+        if not self.backfilled:
+            body = {"startTime": fmt_time(now - timedelta(hours=24)),
+                    "limit": int(self.cfg.get("backfill_limit", 1500))}
+        else:
+            newest = max((parse_time(v.get("observed")) for v in self.latest.values()), default=None)
+            start = (newest or now - timedelta(hours=1)) - timedelta(minutes=5)
+            body = {"startTime": fmt_time(start), "limit": 60}
+        try:
+            data = await self._post("/samples", body)
+        except PermissionError:
+            raise
+        except Exception as e:
+            log.warning("SensorPush history query failed (%s); falling back to latest only", e)
+            self.history_note = " · no 24h history"
+            return await self._post("/samples", {"limit": 1})
+        if not self.backfilled:
+            self.backfilled = True
+            self.history_note = " · 24h history partial" if data.get("truncated") else ""
+            log.info("SensorPush backfill: %s samples, truncated=%s", data.get("total_samples"), data.get("truncated"))
+        return data
+
+    def _ingest(self, samples: dict) -> None:
+        for sid, pts in ((samples or {}).get("sensors") or {}).items():
+            for p in pts or []:
+                obs = parse_time(p.get("observed"))
+                if obs is None:
+                    continue
+                cur = parse_time((self.latest.get(sid) or {}).get("observed"))
+                if cur is None or obs > cur:
+                    self.latest[sid] = p
+                if self.history is not None:
+                    self.history.add(sid, obs.timestamp(), p.get("temperature"), p.get("humidity"))
 
     async def run(self) -> None:
         interval = max(60, int(self.cfg.get("poll_seconds", 120)))

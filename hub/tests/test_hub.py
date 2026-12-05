@@ -230,5 +230,77 @@ async def test_homebridge_end_to_end(aiohttp_server, aiohttp_client):
     assert puts[-1] == ("u4", {"characteristicType": "On", "value": False})
     r = await client.post("/api/action?page=1&index=1")
     assert r.status == 502  # lock is read-only
+    hub = client.app["hub"]
+    hub.record_live_history()  # Homebridge has no timestamps: the hub samples it itself
+    t24, h24, _ = hub.history.summary("Wine Fridge")
+    assert t24 == (pytest.approx(59.0), pytest.approx(59.0)) and h24 == (62, 62)
     r = await client.get("/api/frame?page=0")
     assert r.status == 200 and len(await r.read()) == 48000
+
+
+# ---- 24 h history -----------------------------------------------------------------
+def test_history_store(tmp_path):
+    from app.history import HistoryStore
+    now = 1_800_000_000.0
+    h = HistoryStore(str(tmp_path / "h.json"))
+    h.add("a", now - 30 * 3600, 99.0, 99.0)  # older than 24 h: pruned
+    h.add("a", now - 20 * 3600, 60.0, 40.0)
+    h.add("a", now - 10 * 3600, 70.0, 30.0)
+    h.add("a", now - 10 * 3600, 70.0, 30.0)  # duplicate ignored
+    h.add("a", now - 15 * 3600, 55.0, None)  # out of order
+    t, hum, cov = h.summary("a", now)
+    assert t == (55.0, 70.0) and hum == (30.0, 40.0) and cov == pytest.approx(20.0)
+    h.save()
+    h2 = HistoryStore(str(tmp_path / "h.json"))
+    h2.load()
+    assert h2.summary("a", now)[0] == (55.0, 70.0)
+    assert h.summary("missing", now) == (None, None, 0.0)
+
+
+async def test_sensorpush_backfill_then_incremental(aiohttp_server, monkeypatch):
+    from aiohttp import ClientSession, web
+    from app.history import HistoryStore
+    from app.providers import sensorpush as sp
+
+    bodies = []
+    old = {"sensors": {"111.1": [
+        {"observed": "2026-12-05T10:00:00.000Z", "temperature": 63.2, "humidity": 61.0},  # newest first
+        {"observed": "2026-12-05T02:00:00.000Z", "temperature": 50.0, "humidity": 70.0}]}, "truncated": False}
+    new = {"sensors": {"111.1": [{"observed": "2026-12-05T10:02:00.000Z", "temperature": 64.0, "humidity": 60.0}]}}
+
+    async def ok(req):
+        return web.json_response({"authorization": "A", "accesstoken": "T"})
+
+    async def sensors(req):
+        return web.json_response(SENSORS)
+
+    async def samples(req):
+        bodies.append(await req.json())
+        return web.json_response(old if len(bodies) == 1 else new)
+
+    app = web.Application()
+    app.router.add_post("/api/v1/oauth/authorize", ok)
+    app.router.add_post("/api/v1/oauth/accesstoken", ok)
+    app.router.add_post("/api/v1/devices/sensors", sensors)
+    app.router.add_post("/api/v1/samples", samples)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(sp, "API", str(server.make_url("/api/v1")))
+    hist = HistoryStore()
+    async with ClientSession() as s:
+        p = sp.SensorPushProvider(dict(SP_CFG, email="e", password="p"), s, hist)
+        await p.refresh()
+        assert "startTime" in bodies[0] and bodies[0]["limit"] == 1500
+        wine = next(r for r in p.readings if r.name == "Wine Fridge")
+        assert wine.temperature_f == 63.2  # newest sample, not list order
+        await p.refresh()
+    assert bodies[1]["startTime"] == "2026-12-05T09:55:00.000Z"  # newest seen minus 5 min
+    wine = next(r for r in p.readings if r.name == "Wine Fridge")
+    assert wine.temperature_f == 64.0
+    now = sp.parse_time("2026-12-05T10:05:00Z").timestamp()
+    assert hist.summary("111.1", now)[0] == (50.0, 64.0)
+
+
+async def test_frame_renders_ranges(aiohttp_client, mock_cfg):
+    client = await aiohttp_client(make_app(mock_cfg))
+    r = await client.get("/preview/sensors.png?token=s3cret")
+    assert r.status == 200

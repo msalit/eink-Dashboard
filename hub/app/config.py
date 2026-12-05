@@ -33,7 +33,9 @@ DEFAULTS: dict[str, Any] = {
         "default_scale": {"temperature": [40, 90], "humidity": [0, 100]},
         "sensors": [],  # optional: [{match: "SensorPush name", label: "Short", temperature: [lo, hi], humidity: [lo, hi]}]
         "show_unlisted": True,
-        "source": "api",  # api = SensorPush cloud directly; homebridge = read from Homebridge
+        "source": "api",
+        "history_file": "",  # e.g. /data/history.json to keep 24 h history across restarts
+        "backfill_limit": 1500,  # samples per sensor requested for the 24 h backfill  # api = SensorPush cloud directly; homebridge = read from Homebridge
         "homebridge_filter": "",  # with source: homebridge, only accessories whose maker/model contains this
     },
     "homebridge": {"url": "", "username": "", "password": "", "otp": "", "poll_seconds": 30},

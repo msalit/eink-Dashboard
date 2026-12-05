@@ -8,6 +8,7 @@ services:
       - "8077:8077"
     volumes:
       - ./config:/config:ro
+      - ./data:/data           # 24 h sensor history
     env_file:
       - ./config/secrets.env   # SENSORPUSH_EMAIL, SENSORPUSH_PASSWORD, HA_TOKEN, ...
     environment:

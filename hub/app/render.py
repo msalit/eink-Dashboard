@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .models import Device, Scene, SensorReading, Snapshot
+from .models import Device, Scene, SensorReading, Snapshot, _outside
 
 BLACK, WHITE = 0, 1
 FONT_DIRS = [Path(__file__).parent / "fonts", Path("/usr/share/fonts/truetype/dejavu"),
@@ -188,7 +188,7 @@ def age_text(observed: Optional[datetime], now: datetime) -> str:
 
 ARC_START, ARC_SWEEP = 150.0, 240.0  # PIL angles: 0° = 3 o'clock, clockwise
 GAUGE_NAME_H = 20
-GAUGE_BELOW = 18 + 18 + 18  # scale labels, humidity row, age row
+GAUGE_BELOW = 18 + 18 + 18 + 18  # scale labels, 24 h temp bar, humidity bar, age row
 
 
 def gauge_radius(w: float, h: float) -> int:
@@ -284,40 +284,77 @@ def draw_gauge(d, x: int, y: int, w: int, h: int, r: SensorReading, ctx: Context
     deg_y = cy + tf.size * 0.5
     center_text(d, cx, deg_y, f"°{ctx.units.upper()}", font(max(9, int(R * 0.22))), BLACK, "mt")
 
-    # humidity bar
-    hy = cy + R * 0.5 + 18  # below the arc ends and their scale labels
+    # 24 h range bars: dithered band = 24 h low..high, black tick = now, short ticks = alert limits
+    bx0 = x + pad + 6
+    right = x + w - pad - 6
+    ty = int(cy + R * 0.5 + 18)  # below the arc ends and their scale labels
+    if r.temp_24h:
+        lo24, hi24 = (to_units(v, ctx.units) for v in r.temp_24h)
+        ttxt = f"{lo24:.0f}–{hi24:.0f}" if max(abs(lo24), abs(hi24)) < 100 else f"{lo24:.0f}-{hi24:.0f}"
+    else:
+        ttxt = "—"
+    tf_small = font(11)
+    hy = ty + 18
     htxt = "—" if r.humidity is None else f"{r.humidity:.0f}%"
     hf = font(13, True)
-    hw = text_w(d, htxt, hf)
-    bar_w = int(w - 2 * pad - hw - 22)
-    bx0 = x + pad + 6
-    d.rectangle([bx0, hy + 4, bx0 + bar_w, hy + 12], outline=BLACK, width=1)
-    if r.humidity is not None and not stale:
-        hl, hh = r.hum_scale
-        fw = int(bar_w * _frac(r.humidity, hl, hh))
-        if fw > 1:
-            d.rectangle([bx0, hy + 4, bx0 + fw, hy + 12], fill=BLACK)
-    if r.hum_alert:
-        for v in r.hum_alert:
-            if v is None:
-                continue
-            tx = bx0 + int(bar_w * _frac(v, *r.hum_scale))
-            d.line([tx, hy + 1, tx, hy + 15], fill=BLACK, width=2)
-    d.text((x + w - pad - 6, hy + 8), htxt, font=hf, fill=BLACK, anchor="rm")
+    label_w = max(text_w(d, ttxt, tf_small), text_w(d, htxt, hf))
+    bar_w = int(right - label_w - 6 - bx0)
+    range_bar(d, bx0, ty + 3, bar_w, 9, r.temp_scale, r.temp_24h,
+              None if stale else r.temperature_f, r.temp_alert)
+    breached = bool(r.temp_24h and r.temp_alert and any(_outside(v, r.temp_alert) for v in r.temp_24h))
+    if breached:  # went past an alert limit in the last 24 h, even if it's fine now
+        tw = text_w(d, ttxt, tf_small)
+        d.rectangle([right - tw - 3, ty + 1, right + 2, ty + 15], fill=BLACK)
+        d.text((right, ty + 8), ttxt, font=tf_small, fill=WHITE, anchor="rm")
+    else:
+        d.text((right, ty + 8), ttxt, font=tf_small, fill=BLACK, anchor="rm")
+    range_bar(d, bx0, hy + 3, bar_w, 9, r.hum_scale, r.hum_24h,
+              None if stale else r.humidity, r.hum_alert)
+    d.text((right, hy + 8), htxt, font=hf, fill=BLACK, anchor="rm")
     if r.hum_out_of_range():
-        d.rectangle([x + w - pad - 8 - hw, hy - 1, x + w - pad - 4, hy + 16], outline=BLACK, width=2)
+        hw = text_w(d, htxt, hf)
+        d.rectangle([right - hw - 2, hy - 1, right + 2, hy + 16], outline=BLACK, width=2)
 
-    # age / status row
+    # age / status row: "3m · 24h" (the second part is how much history the bars cover)
     ay = y + h - 14
     age = age_text(r.observed, now) if r.age_known else ""
+    cov = ""
+    if r.temp_24h or r.hum_24h:
+        cov = "24h" if r.history_hours >= 23 else f"{max(1, int(r.history_hours))}h"
     af = font(11, stale)
     if stale:
-        s = "STALE · " + age if r.observed else "NO DATA"
-        sw = text_w(d, s, af)
+        s2 = "STALE · " + age if r.observed else "NO DATA"
+        sw = text_w(d, s2, af)
         d.rounded_rectangle([cx - sw / 2 - 6, ay - 8, cx + sw / 2 + 6, ay + 7], radius=6, fill=BLACK)
-        center_text(d, cx, ay, s, af, WHITE, "mm")
+        center_text(d, cx, ay, s2, af, WHITE, "mm")
     else:
-        center_text(d, cx, ay, age, af, BLACK, "mm")
+        center_text(d, cx, ay, " · ".join(p for p in (age, cov) if p), af, BLACK, "mm")
+
+
+def dither(d, x0: int, y0: int, x1: int, y1: int) -> None:
+    """50% checkerboard fill: reads as grey on a 1-bit panel."""
+    d.point([(xx, yy) for yy in range(y0, y1 + 1) for xx in range(x0, x1 + 1) if (xx + yy) % 2 == 0], fill=BLACK)
+
+
+def range_bar(d, x: int, y: int, w: int, h: int, scale, rng, now_v, alert) -> None:
+    lo, hi = scale
+    d.rectangle([x, y, x + w, y + h], outline=BLACK, width=1)
+    if rng:
+        a = x + int(w * _frac(min(rng), lo, hi))
+        b = x + int(w * _frac(max(rng), lo, hi))
+        dither(d, a, y + 1, max(a + 1, b), y + h - 1)
+        d.line([a, y, a, y + h], fill=BLACK, width=1)
+        d.line([max(a + 1, b), y, max(a + 1, b), y + h], fill=BLACK, width=1)
+    if now_v is not None:
+        t = x + int(w * _frac(now_v, lo, hi))
+        d.rectangle([t - 1, y - 3, t + 1, y + h + 3], fill=BLACK)
+    if alert:
+        for v in alert:
+            if v is None:
+                continue
+            t = x + int(w * _frac(v, lo, hi))
+            d.line([t, y - 4, t, y - 1], fill=BLACK, width=2)
+            d.line([t, y + h + 1, t, y + h + 4], fill=BLACK, width=2)
 
 
 def page_sensors(d, W, H, snap: Snapshot, ctx: Context) -> None:

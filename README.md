@@ -71,9 +71,24 @@ GPIO0/GPIO7, and Power is GPIO3. That's the FreeInk SDK's mapping, which it mark
 
 ## Gauges (Climate page)
 
-Each sensor gets a 240° arc for temperature, a bar for humidity and the age of its last reading.
+Each sensor gets a 240° arc for the current temperature, two **24-hour range bars** (temperature, then humidity)
+and the age of its last reading.
+- **24 h bars**: the grey (dithered) band runs from the lowest to the highest reading in the last 24 hours and the
+  black tick marks the current value, both on the gauge's scale. The temperature row prints the range (`61–71`).
+  If the 24 h range went past an alert limit, that text is **inverted**, so an overnight excursion that has since
+  recovered still stands out. The bottom row says how much history the bars cover (`3m · 24h`, or `· 9h` while
+  history is still filling).
+- **Where the history comes from**: with `source: api` the hub backfills the last 24 h from SensorPush when it
+  starts (one request, `backfill_limit` samples per sensor), then fetches only new samples on each poll.
+  With `source: homebridge` there are no timestamps, so the hub records a reading every 2 minutes itself and the
+  bars fill over the first day. Set `history_file` (mounted at `./data` in docker-compose) so a restart doesn't reset them.
+  ⚠️ The backfill uses the API's `startTime` and `limit` fields as documented in SensorPush's swagger spec. I couldn't
+  confirm against the live API whether `limit` counts per sensor or in total, or which order samples come back in.
+  The code doesn't depend on the order. If the time-window query is rejected, the gauges still show current values
+  and the header status says `no 24h history`. If the backfill comes back truncated, it says `24h history partial`.
 - **Scale**: `default_scale` from the config, or per-sensor `temperature: [lo, hi]`.
-- **Alert limits**: the temperature/humidity alerts you set in the SensorPush app (when enabled) show as tick marks.
+- **Alert limits**: the temperature/humidity alerts you set in the SensorPush app (when enabled) show as tick marks
+  on the arc and on the bars.
   A sensor outside its limits gets an inverted name bar and a heavy border. You can override limits per sensor in the config.
 - **Stale**: if a reading is older than `stale_minutes`, the arc is drawn hollow and the cell says `STALE · 3h`.
 - The grid picks whatever layout gives the largest gauges: 4×4 in portrait, 8×2 in landscape for 16 sensors.
