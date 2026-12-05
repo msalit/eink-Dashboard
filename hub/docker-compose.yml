@@ -1,4 +1,4 @@
-# Runs on any Docker host on your LAN (e.g. QNAP Container Station).
+# Runs on any Docker host on your LAN; written for tankNAS (TrueNAS SCALE, Docker apps / docker compose).
 services:
   eink-hub:
     build: .

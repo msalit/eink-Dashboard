@@ -128,7 +128,13 @@ Devices are **read-only unless you set `control: true`** on them. Locks and cove
 
 ## Setup
 
-### 1. Hub (Docker, e.g. QNAP Container Station)
+### 1. Hub (Docker on tankNAS / TrueNAS)
+
+The hub is a plain compose stack, so it fits next to your other stacks (e.g. HomeOps `compose/eink-hub/`).
+On TrueNAS SCALE versions that run apps on Docker (24.10 and later), use *Apps → Discover → Custom App →
+Install via YAML* with this compose file, or run `docker compose` from a shell on the box. Older SCALE releases
+used Kubernetes for apps and work differently; check which version tankNAS is on. Put `config/` and `data/` on a
+dataset, not the boot pool.
 
 ```sh
 cd hub
@@ -149,6 +155,11 @@ To preview without any accounts: `docker run -e EINK_MOCK=1 -p 8077:8077 <image>
 The hub serves plain HTTP on your LAN. Don't expose port 8077 to the internet.
 If Homebridge runs with host networking (common for the Homebridge image, for mDNS), set `homebridge.url` to
 `http://<nas-ip>:8581`. `localhost` won't reach it from inside the hub's container.
+
+**Network (Firewalla):** the reader has to reach `tankNAS:8077` over Wi-Fi. If its SSID is in an IoT group or
+network segment that's blocked from LAN servers, add a Firewalla rule allowing only reader → tankNAS TCP 8077.
+A DHCP reservation for the reader, and a fixed address for tankNAS in `HUB_URL`, make wake-ups faster and more
+reliable.
 
 ### 2. Firmware
 
