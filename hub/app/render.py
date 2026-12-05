@@ -220,7 +220,9 @@ def _polar(cx, cy, r, deg):
 def draw_gauge(d, x: int, y: int, w: int, h: int, r: SensorReading, ctx: Context) -> None:
     now = ctx.now or datetime.now(timezone.utc)
     alarm = r.temp_out_of_range() or r.hum_out_of_range()
-    stale = r.observed is None or (now - r.observed).total_seconds() > ctx.stale_minutes * 60
+    stale = r.age_known and (r.observed is None or (now - r.observed).total_seconds() > ctx.stale_minutes * 60)
+    if not r.age_known and r.temperature_f is None and r.humidity is None:
+        stale = True  # listed but not found in the source
     pad = 5
     # cell frame
     d.rounded_rectangle([x + 2, y + 2, x + w - 3, y + h - 3], radius=8, outline=BLACK, width=3 if alarm else 1)
@@ -307,7 +309,7 @@ def draw_gauge(d, x: int, y: int, w: int, h: int, r: SensorReading, ctx: Context
 
     # age / status row
     ay = y + h - 14
-    age = age_text(r.observed, now)
+    age = age_text(r.observed, now) if r.age_known else ""
     af = font(11, stale)
     if stale:
         s = "STALE · " + age if r.observed else "NO DATA"

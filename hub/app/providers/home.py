@@ -5,6 +5,8 @@ scene names a *bridge* that can see it:
 
   homeassistant: <entity_id>      state + control through Home Assistant's REST API
   push: <key>                     state POSTed to the hub (e.g. by an iOS Shortcut)
+  homebridge: <name>              state + control through the Homebridge UI API; for
+                                  scenes, a dummy switch an Apple Home automation watches
   homebridge_webhook: <id>        scene trigger via a homebridge-http-webhooks switch
                                   that an Apple Home automation maps to the real scene
   url: <http url>                 scene trigger via any webhook
@@ -21,6 +23,8 @@ from typing import Any, Optional
 import aiohttp
 
 from ..models import Device, ProviderStatus, Scene
+from .homebridge import HomebridgeClient, KINDS as HB_KINDS, TOGGLEABLE as HB_TOGGLEABLE, describe_service, \
+    find_service, toggle_command
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +94,9 @@ class HomeProvider:
         self.hb = cfg.get("homebridge_webhooks") or {}
         self.device_cfg: list[dict] = cfg.get("devices") or []
         self.scene_cfg: list[dict] = cfg.get("scenes") or []
+        self.hbc = HomebridgeClient(cfg.get("homebridge") or {}, session)
+        self.units = (cfg.get("display") or {}).get("units", "F")
+        self.hb_status = ProviderStatus("Homebridge", ok=True, message="")
         self.ha_states: dict[str, dict] = {}
         self.push_values: dict[str, dict] = {}
         self.status = ProviderStatus(self.name, ok=True, message="")
@@ -108,7 +115,23 @@ class HomeProvider:
                 raise RuntimeError(f"Home Assistant {path}: HTTP {r.status}")
             return await r.json(content_type=None)
 
+    def _hb_needed(self) -> bool:
+        return self.hbc.enabled and (
+            any(d.get("homebridge") for d in self.device_cfg + self.scene_cfg)
+            or (self.cfg.get("sensorpush") or {}).get("source") == "homebridge")
+
     async def refresh(self) -> None:
+        if self._hb_needed():
+            try:
+                svcs = await self.hbc.refresh()
+                self.hb_status = ProviderStatus("Homebridge", True, f"{len(svcs)} services",
+                                                datetime.now(timezone.utc))
+            except Exception as e:
+                log.warning("Homebridge refresh failed: %s", e)
+                self.hb_status = ProviderStatus("Homebridge", False, str(e)[:80], self.hb_status.updated)
+        await self._refresh_ha()
+
+    async def _refresh_ha(self) -> None:
         if not self._ha_on():
             return
         wanted = {d["homeassistant"] for d in self.device_cfg + self.scene_cfg if d.get("homeassistant")}
@@ -124,7 +147,8 @@ class HomeProvider:
             self.status = ProviderStatus(self.name, False, str(e)[:80], self.status.updated)
 
     async def run(self) -> None:
-        interval = max(10, int(self.ha.get("poll_seconds", 30)))
+        interval = max(10, int(self.ha.get("poll_seconds", 30)) if self._ha_on()
+                       else int((self.cfg.get("homebridge") or {}).get("poll_seconds", 30)))
         while True:
             await self.refresh()
             await asyncio.sleep(interval)
@@ -170,6 +194,16 @@ class HomeProvider:
                     dev.state, dev.available = "N/A", False
                 dev.controllable = bool(d.get("control")) and dev.available and (
                     domain in TOGGLE_DOMAINS or domain in ("lock", "cover"))
+            elif hb := d.get("homebridge"):
+                s = find_service(self.hbc.services, hb, d.get("service"))
+                if s:
+                    info = describe_service(s, self.units)
+                    dev.state, dev.active, dev.detail = info["state"], info["active"], info["detail"]
+                    if "kind" not in d:
+                        dev.kind = HB_KINDS.get(s.get("type"), "other")
+                    dev.controllable = bool(d.get("control")) and s.get("type") in HB_TOGGLEABLE
+                else:
+                    dev.state, dev.available = "N/A", False
             elif key := d.get("push"):
                 v = self.push_values.get(key)
                 if v:
@@ -182,7 +216,9 @@ class HomeProvider:
     def scenes(self) -> list[Scene]:
         out = []
         for i, s in enumerate(self.scene_cfg):
-            ok = any(s.get(k) for k in ("homeassistant", "homebridge_webhook", "url"))
+            ok = any(s.get(k) for k in ("homeassistant", "homebridge", "homebridge_webhook", "url"))
+            if s.get("homebridge") and not find_service(self.hbc.services, s["homebridge"], "Switch"):
+                ok = False
             if s.get("homeassistant") and not self._ha_on():
                 ok = False
             if s.get("homebridge_webhook") and not self.hb.get("url"):
@@ -200,6 +236,11 @@ class HomeProvider:
             if not svc:
                 raise ValueError(f"{eid}: not a scene/script/automation/button")
             await self._ha("POST", f"/api/services/{svc[0]}/{svc[1]}", {"entity_id": eid})
+        elif hb := s.get("homebridge"):
+            svc = find_service(self.hbc.services, hb, "Switch")
+            if not svc:
+                raise ValueError(f"Homebridge switch '{hb}' not found")
+            await self.hbc.set_characteristic(svc["uniqueId"], "On", True)
         elif acc := s.get("homebridge_webhook"):
             url = self.hb["url"].rstrip("/") + "/"
             params = {"accessoryId": acc}
@@ -223,6 +264,13 @@ class HomeProvider:
         dev = self.devices()[index]
         if not dev.controllable:
             raise PermissionError(f"{dev.name} is read-only (set control: true)")
+        if hb := d.get("homebridge"):
+            svc = find_service(self.hbc.services, hb, d.get("service"))
+            char, value = toggle_command(svc)
+            await self.hbc.set_characteristic(svc["uniqueId"], char, value)
+            await asyncio.sleep(1.0)
+            await self.refresh()
+            return f"Toggled {dev.name}"
         eid = d["homeassistant"]
         domain = eid.split(".", 1)[0]
         if domain == "lock":

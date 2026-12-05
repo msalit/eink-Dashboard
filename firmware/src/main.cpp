@@ -1,4 +1,4 @@
-// e-ink home dashboard firmware for the Xteink X4 / X3.
+// e-ink home dashboard firmware for the Xteink X4 Classic (ESP32-S3) and X4 / X3 (ESP32-C3).
 //
 // A thin client: the hub on your LAN renders each page as a ready-to-show 1-bpp
 // framebuffer; this firmware fetches it, shows it, handles the buttons, and
@@ -38,10 +38,10 @@ using freeink::FreeInkDisplay;
 #define ORIENTATION 0
 #endif
 
-// Xteink X3/X4 share this pinout (same values CrossPoint uses).
-static constexpr int8_t EPD_SCLK = 8, EPD_MOSI = 10, EPD_CS = 21, EPD_DC = 4, EPD_RST = 5, EPD_BUSY = 6;
-static constexpr int8_t SPI_MISO = 7;
-static constexpr int8_t X4_BATTERY_ADC = 0;
+// Pins come from the FreeInk board profile (BoardConfig::ACTIVE); the display
+// constructor arguments are ignored by the SDK. The C3 boards (X4/X3) share the
+// display SPI bus with the SD card and need SPI.begin() with these pins.
+static constexpr int8_t C3_EPD_SCLK = 8, C3_EPD_MOSI = 10, C3_EPD_CS = 21, C3_SPI_MISO = 7;
 
 static constexpr uint32_t INTERACTIVE_MS = 60 * 1000;  // stay awake this long after the last button press
 static constexpr uint32_t WIFI_TIMEOUT_MS = 10000;
@@ -49,7 +49,7 @@ static constexpr uint32_t FULL_REFRESH_EVERY = 12;  // timed wakes between full 
 static constexpr uint32_t MIN_REFRESH_S = 60, MAX_REFRESH_S = 24 * 3600, DEFAULT_REFRESH_S = 300;
 static constexpr uint32_t RTC_MAGIC = 0xE1A4D001;
 
-FreeInkDisplay display(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
+FreeInkDisplay display(-1, -1, -1, -1, -1, -1);
 InputManager input;
 
 // Survives deep sleep (lost on power-off / reset).
@@ -249,13 +249,17 @@ static String postAction(int page, int index) {
 
 // ------------------------------------------------------------------ power ---
 static int readBattery() {
-  if (g_isX3) return -1;  // X3 uses an I2C fuel gauge; not wired up here
-  BatteryMonitor bat(X4_BATTERY_ADC, 2.0f);
-  return bat.readPercentage();
+  // Uses the active profile: ADC divider on the X4, CW2017 gauge on the X4 Classic,
+  // BQ27220 on the X3.
+  const BatteryMonitor bat;
+  uint16_t pct = 0;
+  return bat.readPercentageChecked(pct) ? pct : -1;
 }
 
 static void setLatch(bool on) {
-  const int8_t latch = BoardConfig::ACTIVE.power.latch0;  // GPIO13 battery MOSFET on the X4; none on X3
+  // X4: GPIO13 battery MOSFET (LOW = battery off). X4 Classic: GPIO1 peripheral/panel
+  // rail, held HIGH through sleep like CrossPoint does. X3: none.
+  const int8_t latch = BoardConfig::ACTIVE.power.latch0;
   if (latch < 0) return;
   const auto g = static_cast<gpio_num_t>(latch);
   gpio_hold_dis(g);
@@ -284,7 +288,11 @@ static void setLatch(bool on) {
   WiFi.mode(WIFI_OFF);
   display.deepSleep();
   freeink::PowerManager::waitForPowerButtonRelease();
-  setLatch(false);  // battery off (stays in deep sleep if on USB power)
+#if FREEINK_MCU_C3
+  setLatch(false);  // X4: battery off (stays in deep sleep if on USB power)
+#else
+  setLatch(true);  // X4 Classic: no software battery cut; just sleep with no timer
+#endif
   freeink::PowerManager::armPowerButtonWakeup();
   freeink::PowerManager::deepSleep();
 }
@@ -329,19 +337,24 @@ void setup() {
   }
 
   // Board + panel detection, in the order CrossPoint uses.
+#if FREEINK_MCU_C3
   g_isX3 = freeink::detectXteinkIsX3();
   BoardConfig::selectDevice(g_isX3 ? BoardConfig::Board::XteinkX3 : BoardConfig::Board::XteinkX4);
   freeink::applyXteinkDisplayController();
   if (g_isX3 && BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279) {
     BoardConfig::selectDevice(BoardConfig::Board::XteinkX3Uc8279);
   }
-  SPI.begin(EPD_SCLK, SPI_MISO, EPD_MOSI, EPD_CS);
+  SPI.begin(C3_EPD_SCLK, C3_SPI_MISO, C3_EPD_MOSI, C3_EPD_CS);
   if (g_isX3) display.setDisplayX3();
+#else
+  // X4 Classic / X4 Pro: probe SSD1677 vs UC8179 vs UC8279 before begin().
+  freeink::applyXteinkDisplayController();
+#endif
   display.begin();
   if (!timerWake) display.requestResync();
   input.begin();
   g_battery = readBattery();
-  Serial.printf("wake cause %d, %s, battery %d%%\n", static_cast<int>(cause), g_isX3 ? "X3" : "X4", g_battery);
+  Serial.printf("wake cause %d, %s, battery %d%%\n", static_cast<int>(cause), BoardConfig::ACTIVE.name, g_battery);
 
   if (g_battery >= 0 && g_battery < 3) powerOff("Battery empty - please charge");
 

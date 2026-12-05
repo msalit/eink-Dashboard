@@ -25,6 +25,7 @@ from aiohttp import web
 from .config import load_config
 from .models import Snapshot
 from .providers.home import HomeProvider
+from .providers.homebridge import sensors_from_accessories
 from .providers.mock import mock_devices, mock_scenes, mock_sensors
 from .providers.sensorpush import SensorPushProvider
 from . import render
@@ -50,7 +51,8 @@ class Hub:
     async def start(self, app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
         self.home = HomeProvider(self.cfg, self.session)
-        if self.cfg["sensorpush"].get("enabled") and not self.cfg["mock"]:
+        if (self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source", "api") == "api"
+                and not self.cfg["mock"]):
             self.sp = SensorPushProvider(self.cfg["sensorpush"], self.session)
             self.tasks.append(asyncio.create_task(self.sp.run()))
         if not self.cfg["mock"]:
@@ -69,6 +71,10 @@ class Hub:
         if self.sp:
             snap.sensors = self.sp.readings
             snap.status.append(self.sp.status)
+        elif self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source") == "homebridge":
+            snap.sensors = sensors_from_accessories(self.home.hbc.services, self.cfg["sensorpush"])
+        if self.home._hb_needed():
+            snap.status.append(self.home.hb_status)
         if self.home.ha.get("url"):
             snap.status.append(self.home.status)
         return snap
@@ -206,6 +212,11 @@ def make_app(cfg: dict) -> web.Application:
                 if not hub.sp:
                     raise web.HTTPNotFound(text="sensorpush not enabled")
                 return web.json_response(await hub.sp.discover())
+            if which == "homebridge":
+                svcs = await hub.home.hbc.refresh()
+                return web.json_response([{"name": s.get("serviceName"), "accessory": (s.get("accessoryInformation")
+                                           or {}).get("Name"), "type": s.get("type"), "values": s.get("values")}
+                                          for s in svcs])
             if which == "homeassistant":
                 return web.json_response(await hub.home.discover())
         except web.HTTPException:

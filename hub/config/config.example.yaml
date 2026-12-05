@@ -13,6 +13,11 @@ security:
 
 sensorpush:
   enabled: true
+  # api:        poll the SensorPush cloud directly (gives alert limits + reading age/staleness)
+  # homebridge: reuse what your Homebridge SensorPush plugin already exposes (no second
+  #             SensorPush login; no alert limits or timestamps — set limits below instead)
+  source: api
+  homebridge_filter: ""        # source: homebridge -> only accessories whose maker/model contains this
   email: ${SENSORPUSH_EMAIL}
   password: ${SENSORPUSH_PASSWORD}
   poll_seconds: 120            # SensorPush asks for >= 60
@@ -29,6 +34,14 @@ sensorpush:
     #   humidity_alert: [40, 55]
 
 # --- HomeKit side --------------------------------------------------------------
+# Homebridge web UI (homebridge-config-ui-x). Needs Homebridge "insecure mode" (-I)
+# for the accessories API. Use the NAS IP if Homebridge runs with host networking.
+homebridge:
+  url: ""                      # e.g. http://192.168.1.20:8581
+  username: ${HB_USERNAME}     # a Homebridge UI user (a separate non-admin user is fine for reading;
+  password: ${HB_PASSWORD}     #   toggling/scene switches may need admin — untested)
+  poll_seconds: 30
+
 # Only needed for devices/scenes marked "homeassistant:".
 homeassistant:
   url: ""                      # e.g. http://192.168.1.20:8123
@@ -40,6 +53,9 @@ homebridge_webhooks:
   url: ""                      # e.g. http://192.168.1.21:51828
 
 devices:                       # the curated "selection" shown on the Home page
+  # - name: Porch Light
+  #   homebridge: "Porch Light"            # service/accessory name as shown in the Homebridge UI
+  #   control: true
   # - name: Front Door
   #   homeassistant: lock.front_door      # read-only unless control: true
   # - name: Kitchen Lights
@@ -51,6 +67,9 @@ devices:                       # the curated "selection" shown on the Home page
   #   push: garage                         # value comes from an iOS Shortcut -> /api/push
 
 scenes:
+  # - name: Good Night
+  #   homebridge: "Scene Good Night"       # dummy Switch in Homebridge (e.g. homebridge-dummy, stateless);
+  #                                        # Apple Home automation: when it turns on -> run "Good Night"
   # - name: Good Night
   #   homeassistant: scene.good_night      # scene.*, script.*, automation.*, button.*
   # - name: Movie Time

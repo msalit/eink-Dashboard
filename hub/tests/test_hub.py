@@ -148,3 +148,87 @@ async def test_sensorpush_auth_flow(aiohttp_server, monkeypatch):
     assert p.status.ok, p.status.message
     assert [r.name for r in p.readings] == ["Attic", "Wine Fridge"]
     assert seen[0] == "TOK" and "Bearer TOK" in seen
+
+
+# ---- Homebridge (config-ui-x API) -------------------------------------------
+def _svc(uid, aid, type_, name, values, acc="", maker="SensorPush"):
+    return {"uniqueId": uid, "aid": aid, "type": type_, "serviceName": name, "values": values,
+            "accessoryInformation": {"Name": acc or name, "Manufacturer": maker, "Model": "HT1"},
+            "instance": {"username": "0E:AA:BB:CC:DD:EE"}}
+
+
+HB_SERVICES = [
+    _svc("u1", 2, "TemperatureSensor", "Wine Fridge", {"CurrentTemperature": 15.0}, "Wine Fridge"),
+    _svc("u2", 2, "HumiditySensor", "Wine Fridge Humidity", {"CurrentRelativeHumidity": 62}, "Wine Fridge"),
+    _svc("u3", 3, "TemperatureSensor", "Attic", {"CurrentTemperature": 30.0}),
+    _svc("u4", 4, "Lightbulb", "Porch Light", {"On": 1, "Brightness": 40}, maker="Hue"),
+    _svc("u5", 5, "Switch", "Scene Good Night", {"On": 0}, maker="homebridge-dummy"),
+    _svc("u6", 6, "LockMechanism", "Front Door", {"LockCurrentState": 1, "LockTargetState": 1}, maker="Yale"),
+]
+
+
+def test_homebridge_sensor_merge():
+    from app.providers.homebridge import sensors_from_accessories
+    cfg = dict(SP_CFG, sensors=[{"match": "Wine Fridge", "temperature_alert": [45, 60]}])
+    rs = sensors_from_accessories(HB_SERVICES, cfg)
+    assert [r.name for r in rs] == ["Wine Fridge", "Attic"]
+    assert rs[0].temperature_f == pytest.approx(59.0) and rs[0].humidity == 62
+    assert not rs[0].age_known and not rs[0].temp_out_of_range()
+    assert rs[1].temperature_f == pytest.approx(86.0) and rs[1].humidity is None
+
+
+def test_homebridge_describe():
+    from app.providers.homebridge import describe_service, toggle_command
+    assert describe_service(HB_SERVICES[3]) == {"state": "On", "active": True, "detail": "40%"}
+    assert describe_service(HB_SERVICES[5])["state"] == "Locked"
+    assert toggle_command(HB_SERVICES[5]) == ("LockTargetState", 0)
+    assert describe_service(HB_SERVICES[0], "F")["state"] == "59°"
+
+
+async def test_homebridge_end_to_end(aiohttp_server, aiohttp_client):
+    from aiohttp import web
+    puts = []
+
+    async def login(req):
+        assert (await req.json()) == {"username": "admin", "password": "pw"}
+        return web.json_response({"access_token": "HBTOK", "token_type": "Bearer"})
+
+    async def accessories(req):
+        assert req.headers["Authorization"] == "Bearer HBTOK"
+        return web.json_response(HB_SERVICES)
+
+    async def put(req):
+        puts.append((req.match_info["uid"], await req.json()))
+        return web.json_response({})
+
+    fake = web.Application()
+    fake.router.add_post("/api/auth/login", login)
+    fake.router.add_get("/api/accessories", accessories)
+    fake.router.add_put("/api/accessories/{uid}", put)
+    server = await aiohttp_server(fake)
+
+    cfg = load_config(None)
+    cfg["homebridge"].update(url=str(server.make_url("")), username="admin", password="pw")
+    cfg["sensorpush"].update(enabled=True, source="homebridge")
+    cfg["devices"] = [{"name": "Porch", "homebridge": "Porch Light", "control": True},
+                      {"name": "Front Door", "homebridge": "Front Door"}]
+    cfg["scenes"] = [{"name": "Good Night", "homebridge": "Scene Good Night"}]
+    client = await aiohttp_client(make_app(cfg))
+    await client.app["hub"].home.refresh()
+
+    st = await (await client.get("/api/status")).json()
+    assert [s["name"] for s in st["sensors"]] == ["Attic", "Wine Fridge"]
+    assert st["devices"][0] == {"name": "Porch", "state": "On", "controllable": True}
+    assert st["devices"][1]["controllable"] is False  # read-only by default
+    assert st["scenes"] == [{"name": "Good Night", "available": True}]
+
+    r = await client.post("/api/action?page=2&index=0")
+    assert (await r.json())["ok"]
+    assert puts[-1] == ("u5", {"characteristicType": "On", "value": True})
+    r = await client.post("/api/action?page=1&index=0")
+    assert (await r.json())["ok"]
+    assert puts[-1] == ("u4", {"characteristicType": "On", "value": False})
+    r = await client.post("/api/action?page=1&index=1")
+    assert r.status == 502  # lock is read-only
+    r = await client.get("/api/frame?page=0")
+    assert r.status == 200 and len(await r.read()) == 48000

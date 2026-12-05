@@ -20,6 +20,7 @@ class SensorReading:
     hum_scale: tuple[float, float] = (0.0, 100.0)
     temp_alert: Optional[tuple[Optional[float], Optional[float]]] = None
     hum_alert: Optional[tuple[Optional[float], Optional[float]]] = None
+    age_known: bool = True  # False for sources without timestamps (Homebridge/HomeKit)
 
     def temp_out_of_range(self) -> bool:
         return _outside(self.temperature_f, self.temp_alert)

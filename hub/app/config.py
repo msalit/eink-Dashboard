@@ -1,6 +1,7 @@
 """YAML config loading with ${ENV_VAR} substitution."""
 from __future__ import annotations
 
+import copy
 import os
 import re
 from pathlib import Path
@@ -32,7 +33,10 @@ DEFAULTS: dict[str, Any] = {
         "default_scale": {"temperature": [40, 90], "humidity": [0, 100]},
         "sensors": [],  # optional: [{match: "SensorPush name", label: "Short", temperature: [lo, hi], humidity: [lo, hi]}]
         "show_unlisted": True,
+        "source": "api",  # api = SensorPush cloud directly; homebridge = read from Homebridge
+        "homebridge_filter": "",  # with source: homebridge, only accessories whose maker/model contains this
     },
+    "homebridge": {"url": "", "username": "", "password": "", "otp": "", "poll_seconds": 30},
     "homeassistant": {"url": "", "token": "", "poll_seconds": 30, "verify_ssl": True},
     "homebridge_webhooks": {"url": ""},
     "devices": [],
@@ -64,7 +68,7 @@ def load_config(path: str | os.PathLike | None) -> dict:
     data: dict = {}
     if path and Path(path).exists():
         data = yaml.safe_load(Path(path).read_text()) or {}
-    cfg = _merge(DEFAULTS, _subst(data))
+    cfg = _merge(copy.deepcopy(DEFAULTS), _subst(data))
     if os.environ.get("EINK_MOCK", "").lower() in ("1", "true", "yes"):
         cfg["mock"] = True
     return cfg

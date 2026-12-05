@@ -21,8 +21,8 @@ jobs:
       - run: pip install platformio
       - run: ./fetch_sdk.sh
       - run: cp src/secrets.example.h src/secrets.h
-      - run: pio run
+      - run: pio run -e x4c -e xteink
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: firmware/.pio/build/xteink/*.bin
+          path: firmware/.pio/build/*/*.bin
