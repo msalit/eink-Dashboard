@@ -20,7 +20,8 @@ from .models import Device, Scene, SensorReading, Snapshot, _outside
 
 BLACK, WHITE = 0, 1
 FONT_DIRS = [Path(__file__).parent / "fonts", Path("/usr/share/fonts/truetype/dejavu"),
-             Path("/usr/share/fonts/dejavu"), Path("/usr/share/fonts/TTF")]
+             Path("/usr/share/fonts/dejavu"), Path("/usr/share/fonts/TTF"),
+             Path.home() / "Library/Fonts", Path("/Library/Fonts")]  # macOS (e.g. brew install --cask font-dejavu)
 
 # Native panel orientation -> how a logical page is turned into it.
 # Mapping verified against CrossPoint's GfxRenderer::rotateCoordinates for the X4:
