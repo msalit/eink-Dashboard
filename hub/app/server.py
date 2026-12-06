@@ -28,6 +28,7 @@ from .models import Snapshot
 from .providers.home import HomeProvider
 from .providers.homebridge import sensors_from_accessories
 from .providers.mock import mock_devices, mock_scenes, mock_sensors
+from .providers.connector import ConnectorProvider
 from .providers.sensorpush import SensorPushProvider
 from . import render
 
@@ -39,7 +40,7 @@ class Hub:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.session: aiohttp.ClientSession | None = None
-        self.sp: SensorPushProvider | None = None
+        self.sp: SensorPushProvider | ConnectorProvider | None = None
         self.home: HomeProvider | None = None
         self.tasks: list[asyncio.Task] = []
         self.toast = ("", 0.0)
@@ -53,9 +54,10 @@ class Hub:
     async def start(self, app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
         self.home = HomeProvider(self.cfg, self.session)
-        if (self.cfg["sensorpush"].get("enabled") and self.cfg["sensorpush"].get("source", "api") == "api"
-                and not self.cfg["mock"]):
-            self.sp = SensorPushProvider(self.cfg["sensorpush"], self.session, self.history)
+        source = self.cfg["sensorpush"].get("source", "api")
+        if self.cfg["sensorpush"].get("enabled") and source in ("api", "connector") and not self.cfg["mock"]:
+            cls = ConnectorProvider if source == "connector" else SensorPushProvider
+            self.sp = cls(self.cfg["sensorpush"], self.session, self.history)
             self.tasks.append(asyncio.create_task(self.sp.run()))
         if not self.cfg["mock"]:
             self.history.load()

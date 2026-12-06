@@ -44,6 +44,12 @@ on the same NAS and point it at the Homebridge web UI (`homebridge:` in the conf
   - `api` (default): the hub logs into the SensorPush cloud itself. You get the **alert limits from the
     SensorPush app** and **reading age/staleness**. The cost is a second poller on your SensorPush account
     (keep `poll_seconds` ≥ 120) and a second copy of the credentials.
+  - `connector`: read a service on your LAN that already polls SensorPush, via `connector_url`. The hub
+    sends `GET` and expects `[{id, name, type, temperature, humidity, observed}]` (°F, ISO time). It works with
+    a small Express "SensorPush → Google Home" style service exposing `/sensors`. Readings keep their timestamps,
+    so STALE works, and there's no second SensorPush login or poller. The response has no alert limits, so set
+    `temperature_alert:` / `humidity_alert:` per sensor in the config. There's no backfill either: the 24 h bars
+    fill as the hub polls (keep `history_file` set).
   - `homebridge`: reuse what Homebridge already has. No second login, but HomeKit doesn't carry timestamps
     or alert limits, so there's no STALE marker and limits come only from the config (`temperature_alert:` per sensor).
     Values also pass through HomeKit's rounding and Homebridge's own poll interval.

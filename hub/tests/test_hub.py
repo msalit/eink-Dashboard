@@ -304,3 +304,67 @@ async def test_frame_renders_ranges(aiohttp_client, mock_cfg):
     client = await aiohttp_client(make_app(mock_cfg))
     r = await client.get("/preview/sensors.png?token=s3cret")
     assert r.status == 200
+
+
+async def test_connector_source(aiohttp_server):
+    """source: connector reads GET /sensors from the existing sensorpush-google-home service."""
+    from aiohttp import ClientSession, web
+    from app.history import HistoryStore
+    from app.providers.connector import ConnectorProvider
+    from app.providers.sensorpush import parse_time
+
+    replies = [
+        (200, [{"id": "111.1", "name": "Wine Fridge", "type": "HT1", "temperature": 63.2, "humidity": 61.0,
+                "observed": "2026-12-05T10:00:00.000Z"},
+               {"id": "222.2", "name": "Attic", "type": "HTP.xw", "temperature": 80.1, "humidity": 22.5,
+                "observed": "2026-12-05T10:01:00.000Z"}]),
+        (500, {"error": "HTTP 503: upstream"}),
+        (200, [{"id": "111.1", "name": "Wine Fridge", "type": "HT1", "temperature": 64.0, "humidity": 60.0,
+                "observed": "2026-12-05T10:02:00.000Z"}]),  # Attic dropped out (no reading)
+    ]
+
+    async def sensors(req):
+        status, body = replies.pop(0)
+        return web.json_response(body, status=status)
+
+    app = web.Application()
+    app.router.add_get("/sensors", sensors)
+    server = await aiohttp_server(app)
+    cfg = dict(SP_CFG, source="connector", connector_url=str(server.make_url("/sensors")),
+               sensors=[{"match": "Wine Fridge", "label": "Wine", "temperature_alert": [45, 60]}])
+    hist = HistoryStore()
+    async with ClientSession() as s:
+        p = ConnectorProvider(cfg, s, hist)
+        await p.refresh()
+        assert p.status.ok and [r.name for r in p.readings] == ["Wine", "Attic"]
+        wine = p.readings[0]
+        assert wine.temperature_f == 63.2 and wine.observed == parse_time("2026-12-05T10:00:00Z")
+        assert wine.temp_alert == (45.0, 60.0) and wine.temp_out_of_range()  # limits from config only
+        assert p.readings[1].temp_alert is None
+
+        await p.refresh()  # connector error: keep last good data, report it
+        assert not p.status.ok and "500" in p.status.message and p.readings[0].temperature_f == 63.2
+
+        await p.refresh()
+        assert p.status.ok
+        assert [r.name for r in p.readings] == ["Wine", "Attic"]  # dropped sensor kept with its last reading
+        assert p.readings[0].temperature_f == 64.0 and p.readings[1].temperature_f == 80.1
+    now = parse_time("2026-12-05T10:05:00Z").timestamp()
+    assert hist.summary("111.1", now)[0] == (63.2, 64.0)
+
+
+def test_connector_wired_into_hub():
+    import asyncio
+    from app.providers.connector import ConnectorProvider
+    from app.server import Hub
+    cfg = load_config(None)
+    cfg["sensorpush"].update(enabled=True, source="connector", connector_url="http://x/sensors")
+    hub = Hub(cfg)
+
+    async def go():
+        await hub.start(None)
+        try:
+            assert isinstance(hub.sp, ConnectorProvider)
+        finally:
+            await hub.stop(None)
+    asyncio.run(go())
