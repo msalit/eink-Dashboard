@@ -34,6 +34,13 @@ sensorpush:
   #                                                            # alerts and per-sensor *_alert below win over it
   # alerts_exempt: ["Outdoors"]  # sensors that never get limits/highlighting (doesn't change their order)
   show_unlisted: true          # sensors not listed below are appended alphabetically
+  groups:                      # optional: titled sections on the Climate page, in this order
+    # - name: Rooms
+    #   sensors: [Bedroom, Office, Garage]       # SensorPush names or ids, in display order
+    # - name: Guitars
+    #   style: humidity                          # humidity leads the gauge (temperature: the default)
+    #   humidity: [20, 80]                       # gauge scale for this group
+    #   sensors: [Martin D-28, Gibson J-45]
   sensors:                     # optional: order, short labels, per-sensor gauge scales
     # - match: "Freezer"       # SensorPush name (case-insensitive) or sensor id
     #   label: "Freezer"
