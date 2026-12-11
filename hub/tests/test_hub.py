@@ -382,5 +382,8 @@ def test_default_alerts_precedence():
     assert attic.temp_alert == (55.0, 85.0) and attic.hum_alert == (10.0, 30.0)  # per-sensor wins
     assert wine.temp_alert == (45, 60)  # enabled app alert wins over the default
     assert wine.hum_alert == (40.0, 60.0) and wine.hum_out_of_range()  # app humidity alert disabled -> default
+    ex = {r.name: r for r in build_readings(dict(cfg, alerts_exempt=["attic"]), SENSORS, SAMPLES)}
+    assert ex["Attic"].temp_alert is None and ex["Attic"].hum_alert is None and not ex["Attic"].hum_out_of_range()
+    assert [r.name for r in build_readings(dict(cfg, alerts_exempt=["attic"]), SENSORS, SAMPLES)][0] == "Attic"
     off = {r.name: r for r in build_readings(dict(cfg, use_alert_thresholds=False), SENSORS, SAMPLES)}
     assert off["Wine Fridge"].temp_alert == (55.0, 85.0)

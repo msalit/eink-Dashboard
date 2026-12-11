@@ -62,6 +62,7 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
     use_alerts = cfg.get("use_alert_thresholds", True)
     dflt = cfg.get("default_alerts") or {}
     dflt_t, dflt_h = _pair(dflt.get("temperature")), _pair(dflt.get("humidity"))
+    exempt = {str(x).strip().lower() for x in cfg.get("alerts_exempt") or []}
     listed = cfg.get("sensors") or []
 
     by_name: dict[str, tuple[str, dict]] = {}
@@ -100,6 +101,8 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
             r.temp_alert = _pair(override["temperature_alert"])
         if _pair(override.get("humidity_alert")):
             r.hum_alert = _pair(override["humidity_alert"])
+        if {sid.lower(), (meta.get("name") or "").strip().lower()} & exempt:  # e.g. an outdoor sensor
+            r.temp_alert = r.hum_alert = None
         return r
 
     out: list[SensorReading] = []

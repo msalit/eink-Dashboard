@@ -32,6 +32,7 @@ sensorpush:
   default_scale: {temperature: [40, 90], humidity: [0, 100]}
   # default_alerts: {temperature: [55, 85], humidity: [40, 60]}   # limits for every sensor; the app's enabled
   #                                                            # alerts and per-sensor *_alert below win over it
+  # alerts_exempt: ["Outdoors"]  # sensors that never get limits/highlighting (doesn't change their order)
   show_unlisted: true          # sensors not listed below are appended alphabetically
   sensors:                     # optional: order, short labels, per-sensor gauge scales
     # - match: "Freezer"       # SensorPush name (case-insensitive) or sensor id
