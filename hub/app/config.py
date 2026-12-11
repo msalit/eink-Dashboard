@@ -18,6 +18,7 @@ DEFAULTS: dict[str, Any] = {
         "units": "F",
         "timezone": "UTC",
         "refresh_seconds": 300,
+        "margins": [0, 0, 0, 0],  # top, right, bottom, left (logical px) kept blank for the bezel; see page "calibrate"
         "pages": ["sensors", "home", "scenes"],
         "page_titles": {"sensors": "Climate", "home": "Home", "scenes": "Scenes"},
     },

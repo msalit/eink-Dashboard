@@ -125,7 +125,8 @@ class Hub:
         items = render.selectable_count(page, snap)
         sel = sel if 0 <= sel < items else -1
         W, H = render.logical_size(orientation, nw, nh)
-        img = render.render_size(page, snap, self.context(page_index, sel, battery), W, H)
+        img = render.render_size(page, snap, self.context(page_index, sel, battery), W, H,
+                                 self.cfg["display"].get("margins") or (0, 0, 0, 0))
         return img, render.to_native(img, orientation), page, page_index, items
 
 

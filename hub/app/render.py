@@ -584,7 +584,32 @@ def page_scenes(d, W, H, snap: Snapshot, ctx: Context) -> None:
     draw_footer(d, W, H, ctx, "▲▼ select · OK run")
 
 
-PAGES = {"sensors": page_sensors, "home": page_home, "scenes": page_scenes}
+def page_calibrate(d, W, H, snap: Snapshot, ctx: Context) -> None:
+    """Edge rulers for finding how much of the logical page the bezel hides (display.margins).
+
+    Each edge has a tick every 2 px (long every 10 px) and labels 10, 20, 30, 40 at that distance
+    from the edge. The smallest number you can read fully on an edge is roughly the margin it needs.
+    """
+    d.rectangle([0, 0, W - 1, H - 1], outline=BLACK, width=1)
+    f = font(11, True)
+    for dist in range(0, 52, 2):
+        L = 12 if dist % 10 == 0 else 5
+        d.line([dist, H / 2 - 120, dist, H / 2 - 120 + L], fill=BLACK)          # left
+        d.line([W - 1 - dist, H / 2 - 120, W - 1 - dist, H / 2 - 120 + L], fill=BLACK)  # right
+        d.line([W / 2 - 100, dist, W / 2 - 100 + L, dist], fill=BLACK)            # top
+        d.line([W / 2 - 100, H - 1 - dist, W / 2 - 100 + L, H - 1 - dist], fill=BLACK)  # bottom
+    for dist in (10, 20, 30, 40):
+        d.text((dist, H / 2 - 60 + dist * 2), str(dist), font=f, fill=BLACK, anchor="lm")       # left edge
+        d.text((W - 1 - dist, H / 2 - 60 + dist * 2), str(dist), font=f, fill=BLACK, anchor="rm")  # right
+        d.text((W / 2 - 60 + dist * 3, dist), str(dist), font=f, fill=BLACK, anchor="mt")      # top
+        d.text((W / 2 - 60 + dist * 3, H - 1 - dist), str(dist), font=f, fill=BLACK, anchor="mb")  # bottom
+    lines = ["CALIBRATION", "", "On each edge, which numbers", "(10 20 30 40) are cut off?",
+             "", "LEFT · RIGHT · TOP · BOTTOM", "", f"logical {W}×{H}"]
+    for i, t in enumerate(lines):
+        center_text(d, W / 2, H / 2 + 60 + i * 22, t, font(16, i == 0), BLACK, "mm")
+
+
+PAGES = {"sensors": page_sensors, "home": page_home, "scenes": page_scenes, "calibrate": page_calibrate}
 
 
 def selectable_count(page: str, snap: Snapshot) -> int:
@@ -599,11 +624,16 @@ def logical_size(orientation: str, native_w: int = 800, native_h: int = 480) -> 
     return (native_h, native_w) if orientation.startswith("portrait") else (native_w, native_h)
 
 
-def render_size(page: str, snap: Snapshot, ctx: Context, W: int, H: int) -> Image.Image:
+def render_size(page: str, snap: Snapshot, ctx: Context, W: int, H: int,
+                margins=(0, 0, 0, 0)) -> Image.Image:
+    """Draw a page at W×H. margins (top, right, bottom, left) shrink the drawn area for bezels."""
+    top, right, bottom, left = (max(0, int(m)) for m in margins) if page != "calibrate" else (0, 0, 0, 0)
     img = Image.new("1", (W, H), WHITE)
-    d = ImageDraw.Draw(img)
+    inner = Image.new("1", (W - left - right, H - top - bottom), WHITE)
+    d = ImageDraw.Draw(inner)
     d.fontmode = "1"  # no anti-aliasing: crisp 1-bit glyphs
-    PAGES[page](d, W, H, snap, ctx)
+    PAGES[page](d, inner.width, inner.height, snap, ctx)
+    img.paste(inner, (left, top))
     return img
 
 

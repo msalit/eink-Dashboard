@@ -401,3 +401,15 @@ def test_groups_order_scale_and_render():
     ctx = render.Context(now=datetime(2026, 12, 5, 10, 2, tzinfo=timezone.utc))
     img = render.render_size("sensors", render.Snapshot(sensors=rs), ctx, 480, 800)
     assert img.size == (480, 800)
+
+
+def test_margins_and_calibrate_page():
+    ctx = render.Context(now=datetime(2026, 12, 5, 10, 2, tzinfo=timezone.utc))
+    snap = render.Snapshot()
+    img = render.render_size("sensors", snap, ctx, 480, 800, margins=(10, 30, 0, 0))
+    assert img.size == (480, 800)
+    assert all(img.getpixel((x, 5)) == 1 for x in range(480))  # top margin left white
+    assert all(img.getpixel((470, y)) == 1 for y in range(800))  # right margin left white
+    assert img.getpixel((5, 20)) == 0  # header bar starts below the top margin
+    cal = render.render_size("calibrate", snap, ctx, 480, 800, margins=(10, 30, 0, 0))
+    assert cal.getpixel((0, 0)) == 0  # calibration ignores margins: border on the true edge
