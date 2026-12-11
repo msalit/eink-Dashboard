@@ -96,17 +96,18 @@ HEADER_H, FOOTER_H = 46, 30
 def draw_header(d, W: int, ctx: Context, subtitle: str, page: str = "") -> None:
     d.rectangle([0, 0, W, HEADER_H - 1], fill=BLACK)
     title = ctx.page_titles.get(page) or ctx.title
-    d.text((12, HEADER_H // 2), title, font=font(24, True), fill=WHITE, anchor="lm")
+    # The X4C's top few pixel rows are hidden under the bezel (2026-12-10 photo): keep text >= 10 px down.
+    d.text((12, HEADER_H // 2 + 3), title, font=font(24, True), fill=WHITE, anchor="lm")
     now = ctx.local_now()
     clock = now.strftime("%-I:%M %p").lower() if hasattr(now, "strftime") else ""
     date = now.strftime("%a %b %-d")
-    d.text((W - 12, 13), clock, font=font(17, True), fill=WHITE, anchor="rm")
-    d.text((W - 12, 33), date, font=font(12), fill=WHITE, anchor="rm")
+    d.text((W - 12, 19), clock, font=font(17, True), fill=WHITE, anchor="rm")
+    d.text((W - 12, 37), date, font=font(12), fill=WHITE, anchor="rm")
     tw = text_w(d, title, font(24, True))
     sub_f = font(13)
     room = W - 12 - max(text_w(d, clock, font(17, True)), text_w(d, date, font(12))) - (24 + tw) - 12
     if subtitle and room > 40:
-        d.text((24 + tw, HEADER_H // 2 + 2), ellipsize(d, subtitle, sub_f, room), font=sub_f, fill=WHITE,
+        d.text((24 + tw, HEADER_H // 2 + 5), ellipsize(d, subtitle, sub_f, room), font=sub_f, fill=WHITE,
                anchor="lm")
 
 
