@@ -5,3 +5,4 @@ hub/config/config.yaml
 hub/config/secrets.env
 .DS_Store
 .venv/
+firmware/backups/
