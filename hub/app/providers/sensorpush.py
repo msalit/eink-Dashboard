@@ -60,6 +60,8 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
     default_t = _pair(cfg["default_scale"]["temperature"]) or (40.0, 90.0)
     default_h = _pair(cfg["default_scale"]["humidity"]) or (0.0, 100.0)
     use_alerts = cfg.get("use_alert_thresholds", True)
+    dflt = cfg.get("default_alerts") or {}
+    dflt_t, dflt_h = _pair(dflt.get("temperature")), _pair(dflt.get("humidity"))
     listed = cfg.get("sensors") or []
 
     by_name: dict[str, tuple[str, dict]] = {}
@@ -84,6 +86,7 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
             temp_scale=_pair(override.get("temperature")) or default_t,
             hum_scale=_pair(override.get("humidity")) or default_h,
         )
+        r.temp_alert, r.hum_alert = dflt_t, dflt_h  # lowest precedence: config-wide default limits
         alerts = meta.get("alerts") or {}
         if use_alerts:
             t = alerts.get("temperature") or {}

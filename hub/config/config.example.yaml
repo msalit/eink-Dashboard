@@ -30,6 +30,8 @@ sensorpush:
   stale_minutes: 30            # older readings are drawn hollow + "STALE"
   use_alert_thresholds: true   # draw/flag the alert limits you set in the SensorPush app
   default_scale: {temperature: [40, 90], humidity: [0, 100]}
+  # default_alerts: {temperature: [55, 85], humidity: [40, 60]}   # limits for every sensor; the app's enabled
+  #                                                            # alerts and per-sensor *_alert below win over it
   show_unlisted: true          # sensors not listed below are appended alphabetically
   sensors:                     # optional: order, short labels, per-sensor gauge scales
     # - match: "Freezer"       # SensorPush name (case-insensitive) or sensor id

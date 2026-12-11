@@ -372,3 +372,15 @@ def test_connector_wired_into_hub():
         finally:
             await hub.stop(None)
     asyncio.run(go())
+
+
+def test_default_alerts_precedence():
+    cfg = dict(SP_CFG, default_alerts={"temperature": [55, 85], "humidity": [40, 60]},
+               sensors=[{"match": "Attic", "humidity_alert": [10, 30]}])
+    rs = {r.name: r for r in build_readings(cfg, SENSORS, SAMPLES)}
+    attic, wine = rs["Attic"], rs["Wine Fridge"]
+    assert attic.temp_alert == (55.0, 85.0) and attic.hum_alert == (10.0, 30.0)  # per-sensor wins
+    assert wine.temp_alert == (45, 60)  # enabled app alert wins over the default
+    assert wine.hum_alert == (40.0, 60.0) and wine.hum_out_of_range()  # app humidity alert disabled -> default
+    off = {r.name: r for r in build_readings(dict(cfg, use_alert_thresholds=False), SENSORS, SAMPLES)}
+    assert off["Wine Fridge"].temp_alert == (55.0, 85.0)

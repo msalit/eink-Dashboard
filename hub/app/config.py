@@ -31,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
         "stale_minutes": 30,
         "use_alert_thresholds": True,
         "default_scale": {"temperature": [40, 90], "humidity": [0, 100]},
+        "default_alerts": {},  # e.g. {temperature: [55, 85], humidity: [40, 60]}: limits for every sensor (lowest precedence)
         "sensors": [],  # optional: [{match: "SensorPush name", label: "Short", temperature: [lo, hi], humidity: [lo, hi]}]
         "show_unlisted": True,
         "source": "api",  # api = SensorPush cloud directly; connector = an existing LAN service; homebridge = Homebridge
