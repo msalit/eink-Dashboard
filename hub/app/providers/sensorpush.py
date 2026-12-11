@@ -65,6 +65,15 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
     exempt = {str(x).strip().lower() for x in cfg.get("alerts_exempt") or []}
     listed = cfg.get("sensors") or []
 
+    groups = [g for g in (cfg.get("groups") or []) if isinstance(g, dict)]
+    group_of: dict[str, tuple[int, int]] = {}  # lower-case name or id -> (group index, position in group)
+    for gi, g in enumerate(groups):
+        for pos, key in enumerate(g.get("sensors") or []):
+            group_of.setdefault(str(key).strip().lower(), (gi, pos))
+
+    def find_group(sid: str, meta_name: str):
+        return group_of.get(sid.lower()) or group_of.get((meta_name or "").strip().lower())
+
     by_name: dict[str, tuple[str, dict]] = {}
     for sid, meta in (sensors_meta or {}).items():
         if meta.get("active") is False:
@@ -77,6 +86,8 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
         pts = sample_map.get(sid) or [{}]
         # newest sample, whatever order the API returns them in
         s = max(pts, key=lambda p: parse_time(p.get("observed")) or datetime.min.replace(tzinfo=timezone.utc))
+        gp = find_group(sid, meta.get("name") or "")
+        g = groups[gp[0]] if gp else {}
         r = SensorReading(
             id=sid,
             name=override.get("label") or meta.get("name") or sid,
@@ -84,8 +95,10 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
             humidity=s.get("humidity"),
             observed=parse_time(s.get("observed")),
             battery_v=meta.get("battery_voltage"),
-            temp_scale=_pair(override.get("temperature")) or default_t,
-            hum_scale=_pair(override.get("humidity")) or default_h,
+            temp_scale=_pair(override.get("temperature")) or _pair(g.get("temperature")) or default_t,
+            hum_scale=_pair(override.get("humidity")) or _pair(g.get("humidity")) or default_h,
+            group=str(g.get("name") or ""),
+            style="humidity" if g.get("style") == "humidity" else "temperature",
         )
         r.temp_alert, r.hum_alert = dflt_t, dflt_h  # lowest precedence: config-wide default limits
         alerts = meta.get("alerts") or {}
@@ -121,6 +134,12 @@ def build_readings(cfg: dict, sensors_meta: dict, samples: dict) -> list[SensorR
         rest = sorted(((sid, m) for _, (sid, m) in by_name.items() if sid not in used),
                       key=lambda p: (p[1].get("name") or p[0]).lower())
         out.extend(make(sid, m, {}) for sid, m in rest)
+    if groups:  # sections in config order, sensors in the order each group lists them; the rest after
+        def gkey(ir):
+            i, r = ir
+            gp = find_group(r.id, next((m.get("name") for k, m in (sensors_meta or {}).items() if k == r.id), r.name))
+            return (gp if gp else (len(groups), i))
+        out = [r for _, r in sorted(enumerate(out), key=gkey)]
     return out
 
 

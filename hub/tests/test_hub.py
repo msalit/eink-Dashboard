@@ -387,3 +387,17 @@ def test_default_alerts_precedence():
     assert [r.name for r in build_readings(dict(cfg, alerts_exempt=["attic"]), SENSORS, SAMPLES)][0] == "Attic"
     off = {r.name: r for r in build_readings(dict(cfg, use_alert_thresholds=False), SENSORS, SAMPLES)}
     assert off["Wine Fridge"].temp_alert == (55.0, 85.0)
+
+
+def test_groups_order_scale_and_render():
+    cfg = dict(SP_CFG, default_alerts={"temperature": [55, 85], "humidity": [40, 60]}, groups=[
+        {"name": "Guitars", "style": "humidity", "humidity": [20, 80], "sensors": ["Wine Fridge"]},
+        {"name": "Rooms", "sensors": ["222.2"]},  # by id
+    ])
+    rs = build_readings(cfg, SENSORS, SAMPLES)
+    assert [(r.name, r.group, r.style) for r in rs] == [("Wine Fridge", "Guitars", "humidity"),
+                                                        ("Attic", "Rooms", "temperature")]
+    assert rs[0].hum_scale == (20.0, 80.0) and rs[1].hum_scale == (0.0, 100.0)
+    ctx = render.Context(now=datetime(2026, 12, 5, 10, 2, tzinfo=timezone.utc))
+    img = render.render_size("sensors", render.Snapshot(sensors=rs), ctx, 480, 800)
+    assert img.size == (480, 800)

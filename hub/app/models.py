@@ -21,6 +21,8 @@ class SensorReading:
     temp_alert: Optional[tuple[Optional[float], Optional[float]]] = None
     hum_alert: Optional[tuple[Optional[float], Optional[float]]] = None
     age_known: bool = True  # False for sources without timestamps (Homebridge/HomeKit)
+    group: str = ""  # section on the Climate page ("" = ungrouped)
+    style: str = "temperature"  # which quantity leads the gauge: temperature | humidity
     # 24 h history (°F / %RH), filled by the hub from HistoryStore
     temp_24h: Optional[tuple[float, float]] = None
     hum_24h: Optional[tuple[float, float]] = None

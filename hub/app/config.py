@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
         "alerts_exempt": [],  # sensor names/ids that never get limits or highlighting (e.g. Outdoors)
         "sensors": [],  # optional: [{match: "SensorPush name", label: "Short", temperature: [lo, hi], humidity: [lo, hi]}]
         "show_unlisted": True,
+        "groups": [],  # optional sections: [{name, sensors: [names/ids], style: temperature|humidity, temperature: [lo, hi], humidity: [lo, hi]}]
         "source": "api",  # api = SensorPush cloud directly; connector = an existing LAN service; homebridge = Homebridge
         "connector_url": "",  # with source: connector, e.g. http://192.168.1.20:3000/sensors
         "history_file": "",  # e.g. /data/history.json to keep 24 h history across restarts

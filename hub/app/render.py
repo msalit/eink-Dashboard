@@ -245,7 +245,15 @@ def draw_gauge(d, x: int, y: int, w: int, h: int, r: SensorReading, ctx: Context
     cy = y + GAUGE_NAME_H + 8 + R + max(0, extra) / 3
     th = max(6, int(R * 0.2))  # filled arc thickness
     box = [cx - R, cy - R, cx + R, cy + R]
-    lo, hi = r.temp_scale
+    hum_first = r.style == "humidity"
+    # primary quantity drives the arc and the big number; the other gets the second bar
+    if hum_first:
+        p_val, p_scale, p_alert, p_24h = r.humidity, r.hum_scale, r.hum_alert, r.hum_24h
+        s_val, s_scale, s_alert, s_24h = r.temperature_f, r.temp_scale, r.temp_alert, r.temp_24h
+    else:
+        p_val, p_scale, p_alert, p_24h = r.temperature_f, r.temp_scale, r.temp_alert, r.temp_24h
+        s_val, s_scale, s_alert, s_24h = r.humidity, r.hum_scale, r.hum_alert, r.hum_24h
+    lo, hi = p_scale
     # track
     d.arc(box, ARC_START, ARC_START + ARC_SWEEP, fill=BLACK, width=2)
     inner = [cx - R + th, cy - R + th, cx + R - th, cy + R - th]
@@ -253,66 +261,78 @@ def draw_gauge(d, x: int, y: int, w: int, h: int, r: SensorReading, ctx: Context
     # end caps
     for deg in (ARC_START, ARC_START + ARC_SWEEP):
         d.line([_polar(cx, cy, R - th, deg), _polar(cx, cy, R, deg)], fill=BLACK, width=2)
-    if r.temperature_f is not None and not stale:
-        f = _frac(r.temperature_f, lo, hi)
+    if p_val is not None and not stale:
+        f = _frac(p_val, lo, hi)
         if f > 0:
             d.arc(box, ARC_START, ARC_START + ARC_SWEEP * f, fill=BLACK, width=th)
         # needle tip marker
         deg = ARC_START + ARC_SWEEP * f
         d.line([_polar(cx, cy, R - th - 4, deg), _polar(cx, cy, R + 2, deg)], fill=BLACK, width=3)
-    elif r.temperature_f is not None:  # stale: hollow marker only
-        deg = ARC_START + ARC_SWEEP * _frac(r.temperature_f, lo, hi)
+    elif p_val is not None:  # stale: hollow marker only
+        deg = ARC_START + ARC_SWEEP * _frac(p_val, lo, hi)
         d.line([_polar(cx, cy, R - th, deg), _polar(cx, cy, R, deg)], fill=BLACK, width=2)
     # alert threshold ticks (outside the arc)
-    if r.temp_alert:
-        for v in r.temp_alert:
+    if p_alert:
+        for v in p_alert:
             if v is None:
                 continue
             deg = ARC_START + ARC_SWEEP * _frac(v, lo, hi)
             d.line([_polar(cx, cy, R + 1, deg), _polar(cx, cy, R + 6, deg)], fill=BLACK, width=2)
+        if hum_first and None not in p_alert:  # safe-zone bracket joining the two limits
+            a0 = ARC_START + ARC_SWEEP * _frac(p_alert[0], lo, hi)
+            a1 = ARC_START + ARC_SWEEP * _frac(p_alert[1], lo, hi)
+            d.arc([cx - R - 6, cy - R - 6, cx + R + 6, cy + R + 6], a0, a1, fill=BLACK, width=2)
     # scale labels at the arc ends
     sf = font(10)
-    lo_u, hi_u = to_units(lo, ctx.units), to_units(hi, ctx.units)
+    lo_u, hi_u = (lo, hi) if hum_first else (to_units(lo, ctx.units), to_units(hi, ctx.units))
     lx, ly = _polar(cx, cy, R - th / 2, ARC_START)
     rx, ry = _polar(cx, cy, R - th / 2, ARC_START + ARC_SWEEP)
     center_text(d, lx, ly + 6, f"{lo_u:.0f}", sf)
     center_text(d, rx, ry + 6, f"{hi_u:.0f}", sf)
 
-    # big temperature
-    t = fmt_temp(r.temperature_f, ctx.units)
-    tf = fit_font(d, t, int((R - th) * 1.45), int(R * 0.6), 12, bold=True)
+    # big number
+    if hum_first:
+        t, unit = ("—" if p_val is None else f"{p_val:.0f}"), "%RH"
+    else:
+        t, unit = fmt_temp(p_val, ctx.units), f"°{ctx.units.upper()}"
+    tf = fit_font(d, t, int((R - th) * 1.45), int(R * (0.7 if hum_first else 0.6)), 12, bold=True)
     center_text(d, cx, cy - 2, t, tf, BLACK, "mm")
     deg_y = cy + tf.size * 0.5
-    center_text(d, cx, deg_y, f"°{ctx.units.upper()}", font(max(9, int(R * 0.22))), BLACK, "mt")
+    center_text(d, cx, deg_y, unit, font(max(9, int(R * 0.22))), BLACK, "mt")
 
-    # 24 h range bars: dithered band = 24 h low..high, black tick = now, short ticks = alert limits
+    # 24 h range bars: dithered band = 24 h low..high, black tick = now, short ticks = alert limits.
+    # Bar 1 = the primary quantity with its 24 h range as text; bar 2 = the other one with its current value.
+    def fmt_range(rng, is_hum):
+        if not rng:
+            return "—"
+        a, b = rng if is_hum else (to_units(v, ctx.units) for v in rng)
+        return f"{a:.0f}–{b:.0f}" if max(abs(a), abs(b)) < 100 else f"{a:.0f}-{b:.0f}"
     bx0 = x + pad + 6
     right = x + w - pad - 6
     ty = int(cy + R * 0.5 + 18)  # below the arc ends and their scale labels
-    if r.temp_24h:
-        lo24, hi24 = (to_units(v, ctx.units) for v in r.temp_24h)
-        ttxt = f"{lo24:.0f}–{hi24:.0f}" if max(abs(lo24), abs(hi24)) < 100 else f"{lo24:.0f}-{hi24:.0f}"
-    else:
-        ttxt = "—"
+    ttxt = fmt_range(p_24h, hum_first)
     tf_small = font(11)
     hy = ty + 18
-    htxt = "—" if r.humidity is None else f"{r.humidity:.0f}%"
+    if s_val is None:
+        htxt = "—"
+    elif hum_first:
+        htxt = f"{to_units(s_val, ctx.units):.0f}°"
+    else:
+        htxt = f"{s_val:.0f}%"
     hf = font(13, True)
     label_w = max(text_w(d, ttxt, tf_small), text_w(d, htxt, hf))
     bar_w = int(right - label_w - 6 - bx0)
-    range_bar(d, bx0, ty + 3, bar_w, 9, r.temp_scale, r.temp_24h,
-              None if stale else r.temperature_f, r.temp_alert)
-    breached = bool(r.temp_24h and r.temp_alert and any(_outside(v, r.temp_alert) for v in r.temp_24h))
+    range_bar(d, bx0, ty + 3, bar_w, 9, p_scale, p_24h, None if stale else p_val, p_alert)
+    breached = bool(p_24h and p_alert and any(_outside(v, p_alert) for v in p_24h))
     if breached:  # went past an alert limit in the last 24 h, even if it's fine now
         tw = text_w(d, ttxt, tf_small)
         d.rectangle([right - tw - 3, ty + 1, right + 2, ty + 15], fill=BLACK)
         d.text((right, ty + 8), ttxt, font=tf_small, fill=WHITE, anchor="rm")
     else:
         d.text((right, ty + 8), ttxt, font=tf_small, fill=BLACK, anchor="rm")
-    range_bar(d, bx0, hy + 3, bar_w, 9, r.hum_scale, r.hum_24h,
-              None if stale else r.humidity, r.hum_alert)
+    range_bar(d, bx0, hy + 3, bar_w, 9, s_scale, s_24h, None if stale else s_val, s_alert)
     d.text((right, hy + 8), htxt, font=hf, fill=BLACK, anchor="rm")
-    if r.hum_out_of_range():
+    if _outside(s_val, s_alert):
         hw = text_w(d, htxt, hf)
         d.rectangle([right - hw - 2, hy - 1, right + 2, hy + 16], outline=BLACK, width=2)
 
@@ -358,6 +378,46 @@ def range_bar(d, x: int, y: int, w: int, h: int, scale, rng, now_v, alert) -> No
             d.line([t, y + h + 1, t, y + h + 4], fill=BLACK, width=2)
 
 
+SECTION_H = 20
+
+
+def _sections(sensors: list[SensorReading]) -> list[tuple[str, list[SensorReading]]]:
+    """Consecutive runs of the same group (the provider already sorted them)."""
+    out: list[tuple[str, list[SensorReading]]] = []
+    for s in sensors:
+        if out and out[-1][0] == s.group:
+            out[-1][1].append(s)
+        else:
+            out.append((s.group, [s]))
+    return out
+
+
+def grouped_grid(counts: list[int], W: float, H: float, titled: int) -> tuple[int, float, float]:
+    """One column count for every section: -> (cols, cell w, cell h) giving the largest gauges."""
+    best = None
+    for cols in range(1, max(counts) + 1):
+        rows = sum(math.ceil(n / cols) for n in counts)
+        cw, ch = W / cols, (H - titled * SECTION_H) / rows
+        key = (gauge_radius(cw, ch), -sum(cols * math.ceil(n / cols) - n for n in counts))
+        if best is None or key > best[0]:
+            best = (key, (cols, cw, ch))
+    return best[1]
+
+
+def draw_section_title(d, x: int, y: int, w: int, name: str, items: list[SensorReading]) -> None:
+    n_alarm = sum(1 for s in items if s.temp_out_of_range() or s.hum_out_of_range())
+    f = font(13, True)
+    label = name.upper()
+    d.text((x + 4, y + SECTION_H / 2), label, font=f, fill=BLACK, anchor="lm")
+    right = f"{len(items)}" + (f" · {n_alarm} ALERT" if n_alarm else "")
+    rf = font(11, bool(n_alarm))
+    rw = text_w(d, right, rf)
+    d.text((x + w - 4, y + SECTION_H / 2), right, font=rf, fill=BLACK, anchor="rm")
+    lx0, lx1 = x + 4 + text_w(d, label, f) + 8, x + w - 4 - rw - 8
+    if lx1 > lx0:
+        d.line([lx0, y + SECTION_H / 2, lx1, y + SECTION_H / 2], fill=BLACK, width=1)
+
+
 def page_sensors(d, W, H, snap: Snapshot, ctx: Context) -> None:
     sensors = snap.sensors
     n_alarm = sum(1 for s in sensors if s.temp_out_of_range() or s.hum_out_of_range())
@@ -366,12 +426,23 @@ def page_sensors(d, W, H, snap: Snapshot, ctx: Context) -> None:
     top, bottom = HEADER_H + 4, H - FOOTER_H - 4
     if not sensors:
         center_text(d, W / 2, (top + bottom) / 2, "No SensorPush data yet", font(20, True), BLACK, "mm")
-    else:
+    elif not any(s.group for s in sensors):
         cols, rows = sensor_grid(len(sensors), W - 8, bottom - top)
         cw, ch = (W - 8) / cols, (bottom - top) / rows
         for i, s in enumerate(sensors):
             cx, cy = i % cols, i // cols
             draw_gauge(d, int(4 + cx * cw), int(top + cy * ch), int(cw), int(ch), s, ctx)
+    else:
+        secs = [(name or "Other", items) for name, items in _sections(sensors)]
+        cols, cw, ch = grouped_grid([len(i) for _, i in secs], W - 8, bottom - top, len(secs))
+        y = float(top)
+        for name, items in secs:
+            draw_section_title(d, 4, int(y), W - 8, name, items)
+            y += SECTION_H
+            for i, s in enumerate(items):
+                cx, cy = i % cols, i // cols
+                draw_gauge(d, int(4 + cx * cw), int(y + cy * ch), int(cw), int(ch), s, ctx)
+            y += math.ceil(len(items) / cols) * ch
     draw_footer(d, W, H, ctx, "◀ ▶ pages" if ctx.page_count > 1 else "")
 
 
