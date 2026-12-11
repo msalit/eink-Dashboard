@@ -320,7 +320,9 @@ async def test_connector_source(aiohttp_server):
                 "observed": "2026-12-05T10:01:00.000Z"}]),
         (500, {"error": "HTTP 503: upstream"}),
         (200, [{"id": "111.1", "name": "Wine Fridge", "type": "HT1", "temperature": 64.0, "humidity": 60.0,
-                "observed": "2026-12-05T10:02:00.000Z"}]),  # Attic dropped out (no reading)
+                "observed": "2026-12-05T10:02:00.000Z", "active": True, "battery_voltage": 2.9,
+                "alerts": {"humidity": {"enabled": True, "min": 50, "max": 70},
+                           "temperature": {"enabled": True, "min": 40, "max": 70}}}]),  # Attic dropped out
     ]
 
     async def sensors(req):
@@ -349,6 +351,8 @@ async def test_connector_source(aiohttp_server):
         assert p.status.ok
         assert [r.name for r in p.readings] == ["Wine", "Attic"]  # dropped sensor kept with its last reading
         assert p.readings[0].temperature_f == 64.0 and p.readings[1].temperature_f == 80.1
+        assert p.readings[0].hum_alert == (50, 70) and p.readings[0].battery_v == 2.9  # app limits passed through
+        assert p.readings[0].temp_alert == (45.0, 60.0)  # config still wins over the app
     now = parse_time("2026-12-05T10:05:00Z").timestamp()
     assert hist.summary("111.1", now)[0] == (63.2, 64.0)
 

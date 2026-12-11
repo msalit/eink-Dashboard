@@ -8,10 +8,13 @@ sensorpush-google-home Node/Express app), so the hub doesn't need a second login
            "temperature": 71.2, "humidity": 40.1, "observed": "2026-12-05T10:00:00.000Z"}, ...]
   -> 500 {"error": "..."} when the connector can't reach SensorPush
 
-Temperatures are °F. The connector caches for 60 s and only lists sensors that have a
-reading. It carries no alert limits or history: set limits per sensor in config
-(temperature_alert / humidity_alert), and the hub builds the 24 h bars from the readings'
-own timestamps as it polls (no backfill, so they fill over the first day).
+Optional per row (newer connector): "alerts" ({temperature|humidity: {enabled, min, max}}, as in
+SensorPush's /devices/sensors) and "battery_voltage". With alerts, the app's limits are drawn like
+source: api; without, set them per sensor in config (temperature_alert / humidity_alert).
+
+Temperatures are °F. The connector caches for 60 s and only lists sensors that have a reading.
+It has no history: the hub builds the 24 h bars from the readings' own timestamps as it polls
+(no backfill, so they fill over the first day).
 """
 from __future__ import annotations
 
@@ -36,6 +39,9 @@ def split_connector(rows: list) -> tuple[dict, dict]:
             continue
         sid = str(row["id"])
         meta[sid] = {"name": row.get("name") or sid, "type": row.get("type")}
+        for k in ("alerts", "battery_voltage"):  # newer connectors pass these through from SensorPush
+            if row.get(k) is not None:
+                meta[sid][k] = row[k]
         samples[sid] = [{"observed": row.get("observed"), "temperature": row.get("temperature"),
                          "humidity": row.get("humidity")}]
     return meta, {"sensors": samples}
