@@ -372,7 +372,7 @@ def page_sensors(d, W, H, snap: Snapshot, ctx: Context) -> None:
         for i, s in enumerate(sensors):
             cx, cy = i % cols, i // cols
             draw_gauge(d, int(4 + cx * cw), int(top + cy * ch), int(cw), int(ch), s, ctx)
-    draw_footer(d, W, H, ctx, "◀ ▶ pages")
+    draw_footer(d, W, H, ctx, "◀ ▶ pages" if ctx.page_count > 1 else "")
 
 
 # --------------------------------------------------------------------- icons
@@ -479,7 +479,7 @@ def page_home(d, W, H, snap: Snapshot, ctx: Context) -> None:
         for i, dv in enumerate(devs):
             draw_tile(d, int(4 + (i % cols) * cw), int(top + (i // cols) * ch), int(cw), int(ch), dv,
                       i == ctx.selection)
-    hint = "▲▼ select · OK toggle" if any(x.controllable for x in devs) else "◀ ▶ pages"
+    hint = "▲▼ select · OK toggle" if any(x.controllable for x in devs) else ("◀ ▶ pages" if ctx.page_count > 1 else "")
     draw_footer(d, W, H, ctx, hint)
 
 
